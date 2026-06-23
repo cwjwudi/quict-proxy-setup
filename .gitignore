@@ -1,0 +1,32 @@
+# OS / Explorer
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs and temp files
+*.log
+*.tmp
+*.temp
+*.bak
+
+# Secrets and local env (Codex proxy config lives in user profile)
+.env
+.env.*
+!.env.example
+
+# PowerShell
+*.ps1xml
