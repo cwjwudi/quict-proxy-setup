@@ -140,6 +140,11 @@ function Complete-ProxySetup {
     )
 
     $proxyUrl = ConvertTo-ProxyUrl -ProxyHost $ProxyHost -ProxyPort $ProxyPort -ProxyScheme $ProxyScheme
+    $lanBypass = @(Get-LanBypassEntries -ProxyHost $ProxyHost)
+    if ($lanBypass.Count -gt 0) {
+        $BypassList = Add-BypassListEntries -BypassList $BypassList -Entries $lanBypass
+        Write-Host "Same-LAN bypass: $($lanBypass -join ', ')" -ForegroundColor Cyan
+    }
     $BypassList = Read-Text -Prompt "NO_PROXY bypass list" -Default $BypassList
 
     Write-Host ""
@@ -209,32 +214,153 @@ function Get-SubnetRange {
     }
 }
 
+function Add-BypassListEntries {
+    param(
+        [string]$BypassList,
+        [string[]]$Entries
+    )
+
+    $items = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($BypassList)) {
+        foreach ($item in ($BypassList -split "[;,]")) {
+            $trimmed = $item.Trim()
+            if ($trimmed -and -not $items.Contains($trimmed)) {
+                $items.Add($trimmed)
+            }
+        }
+    }
+
+    foreach ($entry in $Entries) {
+        $trimmed = if ($null -eq $entry) { "" } else { $entry.Trim() }
+        if ($trimmed -and -not $items.Contains($trimmed)) {
+            $items.Add($trimmed)
+        }
+    }
+
+    return ($items -join ",")
+}
+
+function Get-WindowsLanPatterns {
+    param(
+        [string]$Network,
+        [int]$PrefixLength
+    )
+
+    $octets = @($Network.Split(".") | ForEach-Object { [int]$_ })
+    $patterns = New-Object System.Collections.Generic.List[string]
+
+    if ($PrefixLength -ge 24) {
+        $patterns.Add(("{0}.{1}.{2}.*" -f $octets[0], $octets[1], $octets[2]))
+        return @($patterns)
+    }
+
+    if ($PrefixLength -ge 16) {
+        $count = [int][Math]::Pow(2, 24 - $PrefixLength)
+        for ($i = 0; $i -lt $count; $i++) {
+            $patterns.Add(("{0}.{1}.{2}.*" -f $octets[0], $octets[1], ($octets[2] + $i)))
+        }
+        return @($patterns)
+    }
+
+    if ($PrefixLength -ge 8) {
+        $count = [int][Math]::Pow(2, 16 - $PrefixLength)
+        if ($count -gt 32) {
+            $patterns.Add("$($octets[0]).*")
+            return @($patterns)
+        }
+
+        for ($i = 0; $i -lt $count; $i++) {
+            $patterns.Add(("{0}.{1}.*" -f $octets[0], ($octets[1] + $i)))
+        }
+        return @($patterns)
+    }
+
+    $patterns.Add("*")
+    return @($patterns)
+}
+
+function Get-LanBypassEntries {
+    param([string]$ProxyHost)
+
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($ProxyHost, [ref]$parsed)) {
+        return @()
+    }
+    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        return @()
+    }
+
+    $proxyText = $parsed.ToString()
+    if ($proxyText -match "^(127\.|169\.254\.)") {
+        return @()
+    }
+
+    $prefix = 24
+    $proxyNumber = ConvertTo-UInt32Ip -IpAddress $proxyText
+    try {
+        $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object {
+                $_.PrefixLength -ge 1 -and
+                $_.PrefixLength -le 30 -and
+                $_.IPAddress -match "^\d+\.\d+\.\d+\.\d+$"
+            })
+    }
+    catch {
+        $addresses = @()
+    }
+
+    foreach ($address in $addresses) {
+        $candidatePrefix = [int]$address.PrefixLength
+        $candidateRange = Get-SubnetRange -IpAddress $address.IPAddress -PrefixLength $candidatePrefix
+        if ($proxyNumber -ge $candidateRange.Network -and $proxyNumber -le $candidateRange.Broadcast) {
+            $prefix = $candidatePrefix
+            break
+        }
+    }
+
+    $range = Get-SubnetRange -IpAddress $proxyText -PrefixLength $prefix
+    $network = ConvertFrom-UInt32Ip -IpNumber $range.Network
+    $entries = New-Object System.Collections.Generic.List[string]
+    foreach ($pattern in @(Get-WindowsLanPatterns -Network $network -PrefixLength $prefix)) {
+        $entries.Add($pattern)
+    }
+    $entries.Add("$network/$prefix")
+    return @($entries | Select-Object -Unique)
+}
+
 function Get-LanSubnets {
     $addresses = Get-NetIPAddress -AddressFamily IPv4 |
         Where-Object {
             $_.IPAddress -notmatch "^(127\.|169\.254\.)" -and
-            $_.PrefixLength -le 30 -and
+            $_.PrefixLength -ge 1 -and
+            $_.PrefixLength -le 32 -and
             $_.IPAddress -match "^\d+\.\d+\.\d+\.\d+$"
         } |
         Sort-Object InterfaceAlias, IPAddress
 
     foreach ($address in $addresses) {
         $prefix = [int]$address.PrefixLength
-        $scanPrefix = $prefix
+        $manualOnly = $prefix -lt 24 -or $prefix -gt 30
         $note = ""
+        $range = $null
 
         if ($prefix -lt 24) {
-            $scanPrefix = 24
-            $note = "Original subnet is /$prefix, scanning the local /24 for speed."
+            $note = "Subnet /$prefix has too many addresses. Enter the proxy IP manually."
+        }
+        elseif ($prefix -gt 30) {
+            $note = "Subnet /$prefix is not a scannable LAN. Enter the proxy IP manually."
+        }
+        else {
+            $range = Get-SubnetRange -IpAddress $address.IPAddress -PrefixLength $prefix
         }
 
-        $range = Get-SubnetRange -IpAddress $address.IPAddress -PrefixLength $scanPrefix
         [pscustomobject]@{
             InterfaceAlias = $address.InterfaceAlias
             LocalIp = $address.IPAddress
             PrefixLength = $prefix
-            ScanPrefixLength = $scanPrefix
+            ScanPrefixLength = $prefix
             Range = $range
+            ManualOnly = $manualOnly
             Note = $note
         }
     }
@@ -255,10 +381,14 @@ function Select-LanSubnet {
     Write-Host "Multiple LAN subnets were found:"
     for ($i = 0; $i -lt $Subnets.Count; $i++) {
         $subnet = $Subnets[$i]
-        $first = ConvertFrom-UInt32Ip -IpNumber $subnet.Range.First
-        $last = ConvertFrom-UInt32Ip -IpNumber $subnet.Range.Last
-        $extra = if ($subnet.Note) { " - $($subnet.Note)" } else { "" }
-        Write-Host ("[{0}] {1}  local {2}/{3}  scan {4}-{5}{6}" -f ($i + 1), $subnet.InterfaceAlias, $subnet.LocalIp, $subnet.PrefixLength, $first, $last, $extra)
+        if ($subnet.ManualOnly) {
+            Write-Host ("[{0}] {1}  local {2}/{3}  manual IP - {4}" -f ($i + 1), $subnet.InterfaceAlias, $subnet.LocalIp, $subnet.PrefixLength, $subnet.Note)
+        }
+        else {
+            $first = ConvertFrom-UInt32Ip -IpNumber $subnet.Range.First
+            $last = ConvertFrom-UInt32Ip -IpNumber $subnet.Range.Last
+            Write-Host ("[{0}] {1}  local {2}/{3}  scan {4}-{5}" -f ($i + 1), $subnet.InterfaceAlias, $subnet.LocalIp, $subnet.PrefixLength, $first, $last)
+        }
     }
 
     while ($true) {
@@ -326,6 +456,29 @@ function Test-TcpPortAsync {
 
     Write-Progress -Activity "Scanning LAN port $TcpPort" -Completed
     return $openHosts | Sort-Object { [version]$_ }
+}
+
+function Read-ManualProxyIp {
+    param([object]$Subnet)
+
+    Write-Host ""
+    Write-Host "Skipping scan for $($Subnet.InterfaceAlias) $($Subnet.LocalIp)/$($Subnet.PrefixLength)." -ForegroundColor Yellow
+    Write-Host $Subnet.Note
+
+    while ($true) {
+        $value = Read-Host "Proxy IP"
+        if ($null -eq $value) {
+            $value = ""
+        }
+        $value = $value.Trim()
+
+        $parsed = $null
+        if ([System.Net.IPAddress]::TryParse($value, [ref]$parsed) -and $parsed.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+            return $parsed.ToString()
+        }
+
+        Write-Host "Please enter a valid IPv4 address." -ForegroundColor Yellow
+    }
 }
 
 function Find-ProxyHosts {
@@ -613,8 +766,13 @@ if ($action -eq "local") {
 
 $subnets = @(Get-LanSubnets)
 $subnetToScan = Select-LanSubnet -Subnets $subnets
-$hosts = @(Find-ProxyHosts -Subnet $subnetToScan -TcpPort $Port -Timeout $TimeoutMs -Limit $ThrottleLimit)
-$proxyHost = Select-ProxyHost -Hosts $hosts -TcpPort $Port
+if ($subnetToScan.ManualOnly) {
+    $proxyHost = Read-ManualProxyIp -Subnet $subnetToScan
+}
+else {
+    $hosts = @(Find-ProxyHosts -Subnet $subnetToScan -TcpPort $Port -Timeout $TimeoutMs -Limit $ThrottleLimit)
+    $proxyHost = Select-ProxyHost -Hosts $hosts -TcpPort $Port
+}
 
 if (-not $proxyHost) {
     Write-Host "No proxy host selected. Exit." -ForegroundColor Yellow

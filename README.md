@@ -59,7 +59,7 @@ Windows 下为 **Codex CLI** 和 **系统代理** 快速配置 HTTP/HTTPS/SOCKS 
 | `-Port` | `7890` | 代理端口 |
 | `-Scheme` | `http` | 协议：`http` / `https` / `socks` / `socks5` |
 | `-EnvPath` | `%USERPROFILE%\.codex\.env` | Codex `.env` 路径（也可通过 `CODEX_HOME` 推断） |
-| `-NoProxy` | `localhost,127.0.0.1,::1` | 不走代理的地址列表 |
+| `-NoProxy` | `localhost,127.0.0.1,::1` | 不走代理的地址列表。写入前会再追加所选代理所在局域网，例如 `192.168.8.*` 和 `192.168.8.0/24` |
 | `-Local` | — | 跳过菜单，直接进入本地回环模式 |
 | `-Disable` | — | 跳过菜单，直接进入清除模式 |
 | `-TimeoutMs` | `300` | 端口探测超时（毫秒） |
@@ -75,7 +75,7 @@ Windows 下为 **Codex CLI** 和 **系统代理** 快速配置 HTTP/HTTPS/SOCKS 
 HTTP_PROXY=http://127.0.0.1:7890
 HTTPS_PROXY=http://127.0.0.1:7890
 ALL_PROXY=http://127.0.0.1:7890
-NO_PROXY=localhost,127.0.0.1,::1
+NO_PROXY=localhost,127.0.0.1,::1,192.168.8.*,192.168.8.0/24
 http_proxy=...
 https_proxy=...
 all_proxy=...
@@ -90,14 +90,14 @@ no_proxy=...
 
 - `ProxyEnable = 1`
 - `ProxyServer = <host>:<port>`
-- `ProxyOverride = <NO_PROXY 列表>`
+- `ProxyOverride = <NO_PROXY 列表>`，其中包含回环地址和所选代理所在的局域网
 
 ## 注意事项
 
 1. 修改 `.env` 后需**重启 Codex 或重新打开终端**才能生效。
 2. 本工具不会修改 `%CODEX_HOME%` 以外的其他应用配置。
 3. `.env` 含代理地址，已被 `.gitignore` 排除，请勿将个人配置提交到版本库。
-4. LAN 扫描仅针对当前机器的 IPv4 子网；子网前缀小于 `/24` 时，为提速仅扫描对应 `/24` 段。
+4. 只有 `/24` 到 `/30` 的 IPv4 网段会自动扫描。前缀短于 `/24`（地址太多）或长于 `/30`（例如 Tailscale 的 `/32`）会列出网卡，但要求手动输入代理 IP。
 
 ## 许可证
 
