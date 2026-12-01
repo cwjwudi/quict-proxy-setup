@@ -157,6 +157,10 @@ function Complete-ProxySetup {
         Write-Host "Skipped Windows system proxy."
     }
 
+    if (Read-YesNo -Prompt "Set Windows user HTTP_PROXY and HTTPS_PROXY" -Default $true) {
+        Set-UserProxyEnvironment -ProxyUrl $proxyUrl
+    }
+
     if (Read-YesNo -Prompt "Update Codex .env file" -Default $true) {
         $EnvFilePath = Read-Text -Prompt "Codex .env path" -Default $EnvFilePath
         Set-CodexEnvProxy -Path $EnvFilePath -ProxyUrl $proxyUrl -BypassList $BypassList
@@ -596,6 +600,22 @@ function Disable-WindowsProxy {
     Write-Host "Windows proxy disabled." -ForegroundColor Green
 }
 
+function Set-UserProxyEnvironment {
+    param([string]$ProxyUrl)
+
+    $value = if ($ProxyUrl) { $ProxyUrl } else { [NullString]::Value }
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY")) {
+        [Environment]::SetEnvironmentVariable($name, $value, "User")
+    }
+
+    if ($ProxyUrl) {
+        Write-Host "Windows user HTTP_PROXY and HTTPS_PROXY set: $ProxyUrl" -ForegroundColor Green
+    }
+    else {
+        Write-Host "Windows user HTTP_PROXY and HTTPS_PROXY removed." -ForegroundColor Green
+    }
+}
+
 function ConvertTo-ProxyUrl {
     param(
         [string]$ProxyHost,
@@ -741,6 +761,10 @@ else {
 if ($action -eq "clear") {
     if (Read-YesNo -Prompt "Disable Windows system proxy" -Default $true) {
         Disable-WindowsProxy
+    }
+
+    if (Read-YesNo -Prompt "Remove Windows user HTTP_PROXY and HTTPS_PROXY" -Default $true) {
+        Set-UserProxyEnvironment -ProxyUrl ""
     }
 
     if (Read-YesNo -Prompt "Remove proxy variables from Codex .env" -Default $true) {
