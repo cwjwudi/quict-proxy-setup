@@ -8,8 +8,8 @@ Windows 下为 **Codex CLI** 和 **系统代理** 快速配置 HTTP/HTTPS/SOCKS 
 
 - **局域网扫描**：自动发现 LAN 内开放指定端口的设备，选择后写入配置
 - **本地回环快速设定**：直接使用 `127.0.0.1`，跳过扫描，适合本机代理客户端
-- **清除代理**：关闭 Windows 系统代理，并移除 Codex `.env` 中的代理变量
-- **双目标写入**：可选同时更新 Windows 系统代理和 Codex `.env`
+- **清除代理**：可分别关闭 Windows 系统代理、清除 Windows 用户级代理变量和 Codex `.env` 中的代理变量
+- **代理写入**：可分别更新 Windows 系统代理、Windows 用户级 `HTTP_PROXY` 和 `HTTPS_PROXY`、Codex `.env`
 
 ## 环境要求
 
@@ -47,7 +47,7 @@ Windows 下为 **Codex CLI** 和 **系统代理** 快速配置 HTTP/HTTPS/SOCKS 
 ```
 [1] Scan LAN and set proxy          # 扫描局域网，选择代理主机
 [2] Quick setup: local loopback     # 127.0.0.1 快速设定
-[3] Clear proxy                     # 清除系统代理与 Codex .env
+[3] Clear proxy                     # 清除系统代理、用户级环境变量与 Codex .env
 ```
 
 本地回环模式会先检测 `127.0.0.1:<端口>` 是否可达；若端口未监听，仍可选择继续写入配置。
@@ -66,6 +66,10 @@ Windows 下为 **Codex CLI** 和 **系统代理** 快速配置 HTTP/HTTPS/SOCKS 
 | `-ThrottleLimit` | `256` | LAN 扫描并发连接数 |
 
 ## 写入内容
+
+### Windows 用户环境变量
+
+确认写入后，脚本会将所选代理地址写入当前 Windows 用户的 `HTTP_PROXY` 和 `HTTPS_PROXY`。完全退出并重新启动应用后，会读取这些变量的程序即可使用该代理。清除模式可以单独移除这两个变量。
 
 ### Codex `.env`
 
